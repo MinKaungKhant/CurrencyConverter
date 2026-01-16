@@ -1,3 +1,4 @@
+using CurrencyConverter.Api.Middleware;
 using CurrencyConverter.Application.Abstractions;
 using CurrencyConverter.Application.Contracts;
 using CurrencyConverter.Application.Exceptions;
@@ -12,12 +13,19 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Polly.CircuitBreaker;
 using System.Text;
+using Serilog;
 using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+
+builder.Host.UseSerilog((context, services, config) =>
+    config.ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services)
+        .Enrich.FromLogContext()
+        .WriteTo.Console());
 
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton(sp =>
@@ -137,6 +145,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+app.UseMiddleware<RequestLoggingMiddleware>();
 
 app.UseRateLimiter();
 
