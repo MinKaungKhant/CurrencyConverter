@@ -24,6 +24,18 @@ public class ExchangeRateServiceValidationTests
     }
 
     [Theory]
+    [InlineData("usd")]
+    [InlineData("EURO")]
+    [InlineData("12")]
+    public async Task GetLatestRatesAsync_InvalidBaseFormat_ThrowsValidationException(string baseCurrency)
+    {
+        var service = CreateService();
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            service.GetLatestRatesAsync(baseCurrency));
+    }
+
+    [Theory]
     [InlineData("TRY", "USD")]
     [InlineData("EUR", "PLN")]
     public async Task ConvertAsync_ExcludedCurrency_ThrowsValidationException(string from, string to)

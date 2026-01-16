@@ -36,6 +36,25 @@ public class ExchangeRateServiceCachingTests
         Assert.Equal(1, provider.HistoricalCalls);
     }
 
+    [Fact]
+    public async Task ConvertAsync_UsesCacheToReduceProviderCalls()
+    {
+        var provider = new CountingCurrencyProvider();
+        var service = CreateService(provider);
+
+        var request = new ConvertRequest
+        {
+            Amount = 10m,
+            From = "EUR",
+            To = "USD"
+        };
+
+        await service.ConvertAsync(request);
+        await service.ConvertAsync(request);
+
+        Assert.Equal(1, provider.ConvertCalls);
+    }
+
     private static ExchangeRateService CreateService(CountingCurrencyProvider provider)
     {
         var factory = new TestCurrencyProviderFactory(provider);
