@@ -8,9 +8,11 @@ using CurrencyConverter.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Polly.CircuitBreaker;
 using System.Text;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -57,6 +59,25 @@ builder.Services.AddAuthorization(options =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("clientId")
             .RequireClaim("role", "Convert.Execute"));
+});
+
+int permitLimit = builder.Configuration.GetValue<int?>("RateLimiting:PermitLimit") ?? 60;
+int windowSeconds = builder.Configuration.GetValue<int?>("RateLimiting:WindowSeconds") ?? 60;
+int queueLimit = builder.Configuration.GetValue<int?>("RateLimiting:QueueLimit") ?? 0;
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("PerIp", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = permitLimit,
+                Window = TimeSpan.FromSeconds(windowSeconds),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = queueLimit
+            }));
 });
 
 var app = builder.Build();
@@ -117,6 +138,8 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+app.UseRateLimiter();
+
 app.UseAuthentication();
 
 app.Use(async (context, next) =>
@@ -136,6 +159,7 @@ app.Use(async (context, next) =>
 app.UseAuthorization();
 
 var api = app.MapGroup("/api/v1");
+api.RequireRateLimiting("PerIp");
 
 api.MapGet("/rates/latest", async (
         [FromQuery(Name = "base")] string baseCurrency,
