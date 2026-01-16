@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
             .AddHttpMessageHandler<CorrelationIdHandler>();
 
         services.AddScoped<ICurrencyProvider>(sp => sp.GetRequiredService<FrankfurterCurrencyProvider>());
+        services.AddScoped<ICurrencyProviderFactory, CurrencyProviderFactory>();
 
         return services;
     }
