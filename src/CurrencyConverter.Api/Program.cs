@@ -5,9 +5,12 @@ using CurrencyConverter.Application.Options;
 using CurrencyConverter.Application.Services;
 using CurrencyConverter.Domain;
 using CurrencyConverter.Infrastructure;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.IdentityModel.Tokens;
 using Polly.CircuitBreaker;
+using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +23,41 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddScoped<IExchangeRateService, ExchangeRateService>();
 
 builder.Services.AddFrankfurterProvider(builder.Configuration);
+
+string jwtIssuer = builder.Configuration["Jwt:Issuer"]
+    ?? throw new InvalidOperationException("Jwt:Issuer configuration is missing.");
+string jwtAudience = builder.Configuration["Jwt:Audience"]
+    ?? throw new InvalidOperationException("Jwt:Audience configuration is missing.");
+string jwtKey = builder.Configuration["Jwt:Key"]
+    ?? throw new InvalidOperationException("Jwt:Key configuration is missing.");
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = jwtIssuer,
+            ValidAudience = jwtAudience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            RoleClaimType = "role"
+        };
+    });
+
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("Rates.Read", policy =>
+        policy.RequireAuthenticatedUser()
+            .RequireClaim("clientId")
+            .RequireClaim("role", "Rates.Read"));
+
+    options.AddPolicy("Convert.Execute", policy =>
+        policy.RequireAuthenticatedUser()
+            .RequireClaim("clientId")
+            .RequireClaim("role", "Convert.Execute"));
+});
 
 var app = builder.Build();
 
@@ -79,6 +117,24 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+app.UseAuthentication();
+
+app.Use(async (context, next) =>
+{
+    if (context.User.Identity?.IsAuthenticated == true)
+    {
+        string? clientId = context.User.FindFirst("clientId")?.Value;
+        if (!string.IsNullOrWhiteSpace(clientId))
+        {
+            context.Items["ClientId"] = clientId;
+        }
+    }
+
+    await next().ConfigureAwait(false);
+});
+
+app.UseAuthorization();
+
 var api = app.MapGroup("/api/v1");
 
 api.MapGet("/rates/latest", async (
@@ -91,6 +147,7 @@ api.MapGet("/rates/latest", async (
 
         return Results.Ok(FilterExcludedLatestRates(response));
     })
+    .RequireAuthorization("Rates.Read")
     .WithOpenApi();
 
 api.MapPost("/convert", async (
@@ -103,6 +160,7 @@ api.MapPost("/convert", async (
 
         return Results.Ok(response);
     })
+    .RequireAuthorization("Convert.Execute")
     .WithOpenApi();
 
 api.MapGet("/rates/history", async (
@@ -124,6 +182,7 @@ api.MapGet("/rates/history", async (
 
         return Results.Ok(FilterExcludedHistoricalRates(response));
     })
+    .RequireAuthorization("Rates.Read")
     .WithOpenApi();
 
 app.Run();
