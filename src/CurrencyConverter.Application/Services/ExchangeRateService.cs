@@ -1,7 +1,9 @@
 using System.Globalization;
 using CurrencyConverter.Application.Abstractions;
 using CurrencyConverter.Application.Contracts;
+using CurrencyConverter.Application.Exceptions;
 using CurrencyConverter.Application.Options;
+using CurrencyConverter.Domain;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace CurrencyConverter.Application.Services;
@@ -26,18 +28,21 @@ public sealed class ExchangeRateService : IExchangeRateService
         string baseCurrency,
         CancellationToken cancellationToken = default)
     {
+        ValidateCurrencyCode(baseCurrency, "base");
+        string normalizedBase = NormalizeCurrency(baseCurrency);
+
         int ttlSeconds = _options.LatestTtlSeconds;
         if (ttlSeconds <= 0)
         {
-            return await GetProvider().GetLatestRatesAsync(baseCurrency, cancellationToken)
+            return await GetProvider().GetLatestRatesAsync(normalizedBase, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        string cacheKey = BuildLatestKey(baseCurrency);
+        string cacheKey = BuildLatestKey(normalizedBase);
         LatestRatesResponse? cached = await _cache.GetOrCreateAsync(cacheKey, entry =>
             {
                 entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(ttlSeconds);
-                return GetProvider().GetLatestRatesAsync(baseCurrency, cancellationToken);
+                return GetProvider().GetLatestRatesAsync(normalizedBase, cancellationToken);
             })
             .ConfigureAwait(false);
 
@@ -48,18 +53,33 @@ public sealed class ExchangeRateService : IExchangeRateService
         ConvertRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (request is null)
+        {
+            throw new ValidationException("Conversion request is required.");
+        }
+
+        ValidateCurrencyCode(request.From, "from");
+        ValidateCurrencyCode(request.To, "to");
+
+        var normalizedRequest = new ConvertRequest
+        {
+            Amount = request.Amount,
+            From = NormalizeCurrency(request.From),
+            To = NormalizeCurrency(request.To)
+        };
+
         int ttlSeconds = _options.LatestTtlSeconds;
         if (ttlSeconds <= 0)
         {
-            return await GetProvider().ConvertAsync(request, cancellationToken)
+            return await GetProvider().ConvertAsync(normalizedRequest, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        string cacheKey = BuildConvertKey(request);
+        string cacheKey = BuildConvertKey(normalizedRequest);
         ConvertResponse? cached = await _cache.GetOrCreateAsync(cacheKey, entry =>
             {
                 entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(ttlSeconds);
-                return GetProvider().ConvertAsync(request, cancellationToken);
+                return GetProvider().ConvertAsync(normalizedRequest, cancellationToken);
             })
             .ConfigureAwait(false);
 
@@ -74,8 +94,15 @@ public sealed class ExchangeRateService : IExchangeRateService
         int pageSize,
         CancellationToken cancellationToken = default)
     {
+        ValidateCurrencyCode(baseCurrency, "base");
+        if (startDate > endDate)
+        {
+            throw new ValidationException("Start date must be earlier than or equal to end date.");
+        }
+
+        string normalizedBase = NormalizeCurrency(baseCurrency);
         HistoricalRatesResponse fullResponse = await GetHistoricalResponseAsync(
-                baseCurrency,
+                normalizedBase,
                 startDate,
                 endDate,
                 cancellationToken)
@@ -165,5 +192,22 @@ public sealed class ExchangeRateService : IExchangeRateService
     private static string NormalizeCurrency(string currencyCode)
     {
         return currencyCode.Trim().ToUpperInvariant();
+    }
+
+    private static void ValidateCurrencyCode(string? currencyCode, string fieldName)
+    {
+        if (!CurrencyCodeRules.IsValidCurrencyCode(currencyCode))
+        {
+            throw new ValidationException(
+                $"Invalid {fieldName} currency code.",
+                new[] { $"{fieldName} must be a 3-letter uppercase currency code." });
+        }
+
+        if (CurrencyCodeRules.IsExcludedCurrency(currencyCode))
+        {
+            throw new ValidationException(
+                $"Excluded {fieldName} currency code.",
+                new[] { $"{fieldName} currency '{currencyCode}' is not supported." });
+        }
     }
 }
