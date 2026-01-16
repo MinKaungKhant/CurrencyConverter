@@ -26,7 +26,7 @@ Set these values in `src/CurrencyConverter.Api/appsettings.json` or via env vars
 
 ## Get a Sample JWT (Development Only)
 
-A dev-only token generator is available:
+Use the dev token generator endpoint:
 ```
 POST /api/v1/auth/token
 ```

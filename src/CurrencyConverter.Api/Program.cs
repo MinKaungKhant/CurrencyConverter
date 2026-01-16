@@ -1,10 +1,8 @@
 using CurrencyConverter.Api.Middleware;
 using CurrencyConverter.Application.Abstractions;
-using CurrencyConverter.Application.Contracts;
 using CurrencyConverter.Application.Exceptions;
 using CurrencyConverter.Application.Options;
 using CurrencyConverter.Application.Services;
-using CurrencyConverter.Domain;
 using CurrencyConverter.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
@@ -21,7 +19,34 @@ using System.Threading.RateLimiting;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Scheme = "Bearer",
+        BearerFormat = "JWT",
+        In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        Description = "Enter JWT as: Bearer {token}"
+    });
+
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        {
+            new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+            {
+                Reference = new Microsoft.OpenApi.Models.OpenApiReference
+                {
+                    Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme,
+                    Id = "Bearer"
+                }
+            },
+            Array.Empty<string>()
+        }
+    });
+});
+builder.Services.AddControllers();
 
 builder.Host.UseSerilog((context, services, config) =>
     config.ReadFrom.Configuration(context.Configuration)
@@ -72,12 +97,12 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Rates.Read", policy =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("clientId")
-            .RequireClaim("role", "Rates.Read"));
+            .RequireClaim("role", "Rates.Read", "admin"));
 
     options.AddPolicy("Convert.Execute", policy =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("clientId")
-            .RequireClaim("role", "Convert.Execute"));
+            .RequireClaim("role", "Convert.Execute", "admin"));
 });
 
 int permitLimit = builder.Configuration.GetValue<int?>("RateLimiting:PermitLimit") ?? 60;
@@ -179,90 +204,7 @@ app.Use(async (context, next) =>
 
 app.UseAuthorization();
 
-var api = app.MapGroup("/api/v1");
-api.RequireRateLimiting("PerIp");
-
-api.MapGet("/rates/latest", async (
-        [FromQuery(Name = "base")] string baseCurrency,
-        IExchangeRateService exchangeRateService,
-        CancellationToken cancellationToken) =>
-    {
-        LatestRatesResponse response =
-            await exchangeRateService.GetLatestRatesAsync(baseCurrency, cancellationToken);
-
-        return Results.Ok(FilterExcludedLatestRates(response));
-    })
-    .RequireAuthorization("Rates.Read")
-    .WithOpenApi();
-
-api.MapPost("/convert", async (
-        ConvertRequest request,
-        IExchangeRateService exchangeRateService,
-        CancellationToken cancellationToken) =>
-    {
-        ConvertResponse response =
-            await exchangeRateService.ConvertAsync(request, cancellationToken);
-
-        return Results.Ok(response);
-    })
-    .RequireAuthorization("Convert.Execute")
-    .WithOpenApi();
-
-api.MapGet("/rates/history", async (
-        [FromQuery(Name = "base")] string baseCurrency,
-        [FromQuery] DateTime start,
-        [FromQuery] DateTime end,
-        [FromQuery] int page,
-        [FromQuery] int pageSize,
-        IExchangeRateService exchangeRateService,
-        CancellationToken cancellationToken) =>
-    {
-        HistoricalRatesResponse response = await exchangeRateService.GetHistoricalRatesAsync(
-            baseCurrency,
-            start,
-            end,
-            page,
-            pageSize,
-            cancellationToken);
-
-        return Results.Ok(FilterExcludedHistoricalRates(response));
-    })
-    .RequireAuthorization("Rates.Read")
-    .WithOpenApi();
+app.MapControllers()
+    .RequireRateLimiting("PerIp");
 
 app.Run();
-
-static LatestRatesResponse FilterExcludedLatestRates(LatestRatesResponse response)
-{
-    var filteredRates = response.Rates
-        .Where(rate => !IsExcluded(rate.Key))
-        .ToDictionary(rate => rate.Key, rate => rate.Value, StringComparer.Ordinal);
-
-    return response with { Rates = filteredRates };
-}
-
-static HistoricalRatesResponse FilterExcludedHistoricalRates(HistoricalRatesResponse response)
-{
-    var filteredRates = response.Rates
-        .Select(entry =>
-        {
-            var filteredEntryRates = entry.Rates
-                .Where(rate => !IsExcluded(rate.Key))
-                .ToDictionary(rate => rate.Key, rate => rate.Value, StringComparer.Ordinal);
-
-            return entry with { Rates = filteredEntryRates };
-        })
-        .ToList();
-
-    return response with { Rates = filteredRates };
-}
-
-static bool IsExcluded(string currencyCode)
-{
-    if (string.IsNullOrWhiteSpace(currencyCode))
-    {
-        return false;
-    }
-
-    return CurrencyCodeRules.ExcludedCurrencies.Contains(currencyCode.Trim().ToUpperInvariant());
-}
