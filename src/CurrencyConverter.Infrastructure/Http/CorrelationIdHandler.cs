@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
@@ -30,6 +31,7 @@ public sealed class CorrelationIdHandler : DelegatingHandler
         }
 
         request.Headers.Add(HeaderName, correlationId);
+        Activity.Current?.SetTag("correlation.id", correlationId);
 
         _logger.LogInformation(
             "Frankfurter request {Method} {Url} with CorrelationId {CorrelationId}",

@@ -22,6 +22,7 @@ public sealed class RequestLoggingMiddleware
         long startTimestamp = Stopwatch.GetTimestamp();
         string correlationId = GetCorrelationId(context);
         string traceId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
+        Activity.Current?.SetTag("correlation.id", correlationId);
 
         context.Response.OnCompleted(() =>
         {

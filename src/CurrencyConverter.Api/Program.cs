@@ -14,6 +14,8 @@ using Microsoft.IdentityModel.Tokens;
 using Polly.CircuitBreaker;
 using System.Text;
 using Serilog;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -26,6 +28,14 @@ builder.Host.UseSerilog((context, services, config) =>
         .ReadFrom.Services(services)
         .Enrich.FromLogContext()
         .WriteTo.Console());
+
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracerProviderBuilder =>
+        tracerProviderBuilder
+            .SetResourceBuilder(ResourceBuilder.CreateDefault().AddService("CurrencyConverter.Api"))
+            .AddAspNetCoreInstrumentation()
+            .AddHttpClientInstrumentation()
+            .AddConsoleExporter());
 
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton(sp =>
