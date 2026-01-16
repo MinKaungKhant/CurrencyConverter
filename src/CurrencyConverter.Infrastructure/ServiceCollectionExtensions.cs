@@ -3,6 +3,8 @@ using CurrencyConverter.Infrastructure.Http;
 using CurrencyConverter.Infrastructure.Providers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Polly;
+using Polly.Extensions.Http;
 
 namespace CurrencyConverter.Infrastructure;
 
@@ -25,10 +27,27 @@ public static class ServiceCollectionExtensions
             {
                 client.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
             })
+            .AddPolicyHandler(GetRetryPolicy())
+            .AddPolicyHandler(GetCircuitBreakerPolicy())
             .AddHttpMessageHandler<CorrelationIdHandler>();
 
         services.AddScoped<ICurrencyProvider>(sp => sp.GetRequiredService<FrankfurterCurrencyProvider>());
 
         return services;
+    }
+
+    private static IAsyncPolicy<HttpResponseMessage> GetRetryPolicy()
+    {
+        return HttpPolicyExtensions
+            .HandleTransientHttpError()
+            .WaitAndRetryAsync(3, retryAttempt =>
+                TimeSpan.FromSeconds(Math.Pow(2, retryAttempt)));
+    }
+
+    private static IAsyncPolicy<HttpResponseMessage> GetCircuitBreakerPolicy()
+    {
+        return HttpPolicyExtensions
+            .HandleTransientHttpError()
+            .CircuitBreakerAsync(5, TimeSpan.FromSeconds(30));
     }
 }
